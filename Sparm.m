@@ -73,6 +73,21 @@ classdef Sparm < handle
             % - Working for inner dataflow
             [A_fmt, B_fmt, bitindex_table] = obj.preprocess_matrices(A, B, dataflow);
            
+            if obj.debug
+                disp("A_fmt");disp(A_fmt);
+                disp("B_fmt");disp(B_fmt);
+                disp("bitindex_table");
+               
+                % Get all keys and values   
+                allKeys = keys(bitindex_table);       % cell array of keys
+                allValues = values(bitindex_table);   % cell array of values
+                
+                % Display each key-value pair
+                for i = 1:length(allKeys)
+                    fprintf('%s : ', allKeys{i});
+                    disp(allValues{i});
+                end
+            end
             % Execute dataflow-specific computation
             switch lower(dataflow)
                 case 'inner'
@@ -86,20 +101,8 @@ classdef Sparm < handle
             end
             
 
-            if obj.debug
-                disp("A_fmt");disp(A_fmt);
-                disp("B_fmt");disp(B_fmt);
-                disp("bitindex_table");
-               
-                % Get all keys and values   
-                allKeys = keys(bitindex_table);       % cell array of keys
-                allValues = values(bitindex_table);   % cell array of values
 
-                % Display each key-value pair
-                for i = 1:length(allKeys)
-                    fprintf('%s : ', allKeys{i});
-                    disp(allValues{i});
-                end
+            if obj.debug
                 disp("C");disp(C);
             end
 
@@ -119,14 +122,14 @@ classdef Sparm < handle
             
             switch lower(dataflow)
                 case 'inner'
-                    A_fmt = obj.to_csr(A);
-                    B_fmt = obj.to_csc(B);
+                    A_fmt = CSR(A);
+                    B_fmt = CSC(B);
                 case 'outer'
-                    A_fmt = obj.to_csc(A);
-                    B_fmt = obj.to_csr(B);
+                    A_fmt = CSC(A);
+                    B_fmt = CSR(B);
                 case 'gustavson'
-                    A_fmt = obj.to_csr(A);
-                    B_fmt = obj.to_csr(B);
+                    A_fmt = CSC(A);
+                    B_fmt = CSR(B);
             end
             
             % Compute bitindex table for regularized merging
