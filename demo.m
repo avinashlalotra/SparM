@@ -16,6 +16,7 @@ function demo_sparm()
     fprintf('Matrix B:\n');
     disp(B);
     
+    
     % Initialize Sparm accelerator
     sparm = Sparm();
     sparm.debug = true;

@@ -81,7 +81,13 @@ classdef Sparm < handle
                 % Get all keys and values   
                 allKeys = keys(bitindex_table);       % cell array of keys
                 allValues = values(bitindex_table);   % cell array of values
-       
+                
+                % Display each key-value pair
+                for i = 1:length(allKeys)
+                    fprintf('%s : ', allKeys{i});
+                    disp(allValues{i});
+                end
+            end
             % Execute dataflow-specific computation
             switch lower(dataflow)
                 case 'inner'
@@ -213,52 +219,60 @@ classdef Sparm < handle
             end
         end
         
-        function C = inner_product_dataflow(obj, A_fmt, B_fmt, bitindex_table)
-            % Inner-product dataflow implementation
-            fprintf('Executing Inner-Product dataflow\n');
+ function C = inner_product_dataflow(obj, A_fmt, B_fmt, bitindex_table)
+    % Inner-product dataflow implementation
+    fprintf('Executing Inner-Product dataflow\n');
+    
+    % Get dimensions from CSR/CSC formats
+    m = length(A_fmt.rowptr) - 1;  % number of rows in A
+    n = length(B_fmt.colptr) - 1;  % number of columns in B
+    C = zeros(m, n);
+    
+    % Process rows of A in batches
+    rows_per_batch = min(obj.num_multipliers, m);
+    num_batches = ceil(m / rows_per_batch);
+    
+    for batch = 1:num_batches
+        start_row = (batch - 1) * rows_per_batch + 1;
+        end_row = min(batch * rows_per_batch, m);
+        
+        % Load rows into StaFIFO
+        obj.load_sta_fifo(A_fmt, start_row, end_row);
+        
+        % Process each column of B
+        for j = 1:n
+            obj.cycle_count = obj.cycle_count + 1;
             
-            C = zeros(A_fmt.m, B_fmt.n);
+            % Load column into multipliers
+            col_data = obj.load_column(B_fmt, j);
             
-            % Process rows of A in batches
-            rows_per_batch = min(obj.num_multipliers, A_fmt.m);
-            num_batches = ceil(A_fmt.m / rows_per_batch);
-            
-            for batch = 1:num_batches
-                start_row = (batch - 1) * rows_per_batch + 1;
-                end_row = min(batch * rows_per_batch, A_fmt.m);
+            % Compute dot products for current batch
+            for i = start_row:end_row
+                mult_id = i - start_row + 1;
+                key = sprintf('r%d_c%d', i, j);
                 
-                % Load rows into StaFIFO
-                obj.load_sta_fifo(A_fmt, start_row, end_row);
-                
-                % Process each column of B
-                for j = 1:B_fmt.n
-                    obj.cycle_count = obj.cycle_count + 1;
+                if isKey(bitindex_table, key)
+                    k_indices = bitindex_table(key);
+                    psum = 0;
                     
-                    % Load column into multipliers
-                    col_data = obj.load_column(B_fmt, j);
-                    
-                    % Compute dot products for current batch
-                    for i = start_row:end_row
-                        mult_id = i - start_row + 1;
-                        key = sprintf('r%d_c%d', i, j);
+                    % Compute inner product
+                    for k_idx = k_indices
+                        % Get row i from A (CSR format) - 1-based indexing
+                        row_start = A_fmt.rowptr(i);
+                        row_end = A_fmt.rowptr(i + 1) - 1;
                         
-                        if isKey(bitindex_table, key)
-                            k_indices = bitindex_table(key);
-                            psum = 0;
+                        if row_end >= row_start
+                            % Find matching elements
+                            a_indices = A_fmt.colindex(row_start:row_end);
+                            a_values = A_fmt.values(row_start:row_end);
                             
-                            % Compute inner product
-                            for k_idx = k_indices
-                                row_start = A_fmt.rowptr(i) + 1;
-                                row_end = A_fmt.rowptr(i + 1);
+                            a_pos = find(a_indices == k_idx, 1);
+                            if ~isempty(a_pos)
+                                % Get column j from B (CSC format) - 1-based indexing
+                                col_start = B_fmt.colptr(j);
+                                col_end = B_fmt.colptr(j + 1) - 1;
                                 
-                                % Find matching elements
-                                a_indices = A_fmt.colindex(row_start:row_end);
-                                a_values = A_fmt.values(row_start:row_end);
-                                
-                                a_pos = find(a_indices == k_idx, 1);
-                                if ~isempty(a_pos)
-                                    col_start = B_fmt.colptr(j) + 1;
-                                    col_end = B_fmt.colptr(j + 1);
+                                if col_end >= col_start
                                     b_indices = B_fmt.rowindex(col_start:col_end);
                                     b_values = B_fmt.values(col_start:col_end);
                                     
@@ -268,15 +282,15 @@ classdef Sparm < handle
                                     end
                                 end
                             end
-                            
-                            if psum ~= 0
-                                C(i, j) =  psum;
-                            end
                         end
                     end
+                    
+                    C(i, j) = psum;  % Store result (including zeros for completeness)
                 end
             end
         end
+    end
+end
         
         function C = outer_product_dataflow(obj, A_fmt, B_fmt, bitindex_table)
             % Outer-product dataflow implementation
