@@ -11,22 +11,17 @@ classdef CSC
     methods
         % Constructor: compress matrix to CSC
         function obj = CSC(A)
-            [nRows, nCols] = size(A);
-            nnz_count = nnz(A);
+            [obj.m, obj.n] = size(A);
+            obj.nnz = nnz(A);
+            obj.values = zeros(1, obj.nnz);
+            obj.rowindex = zeros(1, obj.nnz);
+            obj.colptr = zeros(1,obj.n + 1);
             
-            obj.values = zeros(1, nnz_count);
-            obj.rowindex = zeros(1, nnz_count);
-            obj.colptr = zeros(1,nCols + 1);
-            
-            obj.m = nRows;
-            obj.n = nCols;
-            obj.nnz = length(obj.values);
-
 
             idx = 1;
-            for j = 1:nCols
+            for j = 1:obj.n
                 obj.colptr(j) = idx;  % start index for column j
-                for i = 1:nRows
+                for i = 1:obj.m
                     if A(i,j) ~= 0
                         obj.values(idx) = A(i,j);
                         obj.rowindex(idx) = i;
@@ -34,21 +29,19 @@ classdef CSC
                     end
                 end
             end
-            obj.colptr(nCols + 1) = idx; % last entry = nnz + 1
+            obj.colptr(obj.n + 1) = idx; % last entry = nnz + 1
         end
         
         % Reconstruct the original matrix
         function fullA = reconstruct(obj)
-            nRows = obj.nRows;
-            nCols = length(obj.col_Ptr) - 1;
-            fullA = zeros(nRows, nCols);
+            fullA = zeros(obj.m, obj.n);
             
-            for j = 1:nCols
-                start_idx = obj.col_Ptr(j);
-                end_idx = obj.col_Ptr(j+1) - 1;
+            for j = 1:obj.n
+                start_idx = obj.colptr(j);
+                end_idx = obj.colptr(j+1) - 1;
                 for k = start_idx:end_idx
-                    row = obj.row_Ind(k);
-                    fullA(row, j) = obj.data(k);
+                    row = obj.rowindex(k);
+                    fullA(row, j) = obj.values(k);
                 end
             end
         end
