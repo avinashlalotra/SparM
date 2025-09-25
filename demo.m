@@ -27,17 +27,8 @@ function demo_sparm()
     for i = 1:length(dataflows)
         fprintf('\n--- Testing %s dataflow ---\n', dataflows{i});
         
-        tic;
-        [C, perf] = sparm.spgemm(A, B, dataflows{i});
+        C = sparm.spgemm(A, B, dataflows{i});
        
-        elapsed = toc;
-        
-        fprintf('Execution time: %.3f seconds\n', elapsed);
-        fprintf('Simulation cycles: %d\n', perf.cycles);
-        fprintf('DRAM accesses: %d\n', perf.dram_accesses);
-        fprintf('Cache hit rate: %.2f%%\n', perf.cache_hit_rate * 100);
-        fprintf('Blockages: %d\n', perf.blockage_count);
-        
         % Verify correctness
         disp("Expected Result:\n")
         C_ref = A * B

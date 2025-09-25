@@ -34,20 +34,15 @@ classdef MergeManager < handle
                 end
             end
         end
+
+        
         
         function merge_outer_product(obj, bitindex_table)
             % Merge for outer-product dataflow
-            keys = bitindex_table.keys;
-            for i = 1:length(keys)
-                % Sequential merging of partial sums
-                obj.merge_k_iteration(str2double(keys{i}(2:end)));
-            end
         end
         
         function merge_gustavson(obj, bitindex_table)
             % Merge for Gustavson dataflow
-            % Similar to inner-product but per row
-            obj.merge_inner_product(bitindex_table);
         end
         
         function read_matching_fifos(obj, k_id)
