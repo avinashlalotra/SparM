@@ -70,7 +70,7 @@ classdef RCPrefetcher < handle
                 cache_key = sprintf('col%d', col_idx);
                 
                 % fetch the data if it is not in cache 
-                if ~isKey(cache, cache_key)
+                if ~isKey(cache.cache, cache_key)
                     %col_ptr(j) is the offset of column j’s first element.
                     col_start = matrix.colptr(col_idx);
 
