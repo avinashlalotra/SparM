@@ -46,7 +46,7 @@ classdef Sparm < handle
         function init_memory_components(obj)
             % Initialize memory structures
             obj.sta_fifo = containers.Map();
-            obj.str_cache = containers.Map();
+            obj.str_cache = StrCache(obj.str_cache_size,'LFU');
             obj.psram = containers.Map();
             obj.bitindex_sram = containers.Map();
             obj.lookahead_fifo = {};
@@ -139,49 +139,6 @@ classdef Sparm < handle
             obj.bitindex_sram('table') = bitindex_table;
         end
         
-        function csr = to_csr(obj, A)
-            % Convert sparse matrix to CSR format
-            [rows, cols, vals] = find(A);
-            [m, n] = size(A);
-            
-            csr = struct();
-            csr.m = m;
-            csr.n = n;
-            csr.nnz = length(vals);
-            csr.values = vals.';
-            csr.colindex = cols.';
-            
-            % Compute row pointers
-            csr.rowptr = zeros(1,m + 1);
-            for i = 1:length(rows)
-                csr.rowptr(rows(i) + 1) = csr.rowptr(rows(i) + 1) + 1;
-            end
-            for i = 2:m+1
-                csr.rowptr(i) = csr.rowptr(i) + csr.rowptr(i-1);
-            end
-        end
-        
-        function csc = to_csc(obj, A)
-            % Convert sparse matrix to CSC format
-            [rows, cols, vals] = find(A);
-            [m, n] = size(A);
-            
-            csc = struct();
-            csc.m = m;
-            csc.n = n;
-            csc.nnz = length(vals);
-            csc.values = vals.';
-            csc.rowindex = rows.';
-            
-            % Compute column pointers
-            csc.colptr = zeros(1,n + 1);
-            for i = 1:length(cols)
-                csc.colptr(cols(i) + 1) = csc.colptr(cols(i) + 1) + 1;
-            end
-            for i = 2:n+1
-                csc.colptr(i) = csc.colptr(i) + csc.colptr(i-1);
-            end
-        end
         
         function bitindex_table = compute_bitindex_table(obj, A, B, dataflow)
             % Compute bitindex table for intersection-based merging
@@ -232,24 +189,37 @@ classdef Sparm < handle
     rows_per_batch = min(obj.num_multipliers, m);
     num_batches = ceil(m / rows_per_batch);
     
+    if obj.debug
+        disp("rows_per_batch: ");disp(rows_per_batch)
+        disp("num_batches: ");disp(num_batches);
+    end
+
     for batch = 1:num_batches
+
         start_row = (batch - 1) * rows_per_batch + 1;
         end_row = min(batch * rows_per_batch, m);
         
         % Load rows into StaFIFO
         obj.load_sta_fifo(A_fmt, start_row, end_row);
         
-        % Process each column of B
-        for j = 1:n
+        % Look ahead Fifo should compute the required columns of B 
+        required_columns = obj.get_required_columns(start_row, end_row,bitindex_table);
+
+        % Rc Prefetcher 
+        obj.rc_prefetcher.prefetch_columns(B_fmt,required_columns,obj.str_cache)
+
+        for j = 1:length(required_columns)
             obj.cycle_count = obj.cycle_count + 1;
             
             % Load column into multipliers
-            col_data = obj.load_column(B_fmt, j);
+            str_cache_key = sprintf('col%d', required_columns(j));
+            col_data = obj.str_cache.read_cache(str_cache_key);
+            disp(col_data)
             
             % Compute dot products for current batch
             for i = start_row:end_row
                 mult_id = i - start_row + 1;
-                key = sprintf('r%d_c%d', i, j);
+                key = sprintf('r%d_c%d', i, required_columns(j));
                 
                 if isKey(bitindex_table, key)
                     k_indices = bitindex_table(key);
@@ -257,7 +227,6 @@ classdef Sparm < handle
                     
                     % Compute inner product
                     for k_idx = k_indices
-                        % Get row i from A (CSR format) - 1-based indexing
                         row_start = A_fmt.rowptr(i);
                         row_end = A_fmt.rowptr(i + 1) - 1;
                         
@@ -269,8 +238,8 @@ classdef Sparm < handle
                             a_pos = find(a_indices == k_idx, 1);
                             if ~isempty(a_pos)
                                 % Get column j from B (CSC format) - 1-based indexing
-                                col_start = B_fmt.colptr(j);
-                                col_end = B_fmt.colptr(j + 1) - 1;
+                                col_start = B_fmt.colptr(required_columns(j));
+                                col_end = B_fmt.colptr(required_columns(j) + 1) - 1;
                                 
                                 if col_end >= col_start
                                     b_indices = B_fmt.rowindex(col_start:col_end);
@@ -285,7 +254,7 @@ classdef Sparm < handle
                         end
                     end
                     
-                    C(i, j) = psum;  % Store result (including zeros for completeness)
+                    C(i, required_columns(j)) = psum;  % Store result (including zeros for completeness)
                 end
             end
         end
@@ -293,119 +262,9 @@ classdef Sparm < handle
 end
         
         function C = outer_product_dataflow(obj, A_fmt, B_fmt, bitindex_table)
-            % Outer-product dataflow implementation
-            fprintf('Executing Outer-Product dataflow\n');
-            
-            C = sparse(A_fmt.m, B_fmt.n);
-            partial_sums = containers.Map();
-            
-            % Process each k iteration
-            for k = 1:A_fmt.n
-                obj.cycle_count = obj.cycle_count + 1;
-                
-                key = sprintf('k%d', k);
-                if isKey(bitindex_table, key)
-                    intersection = bitindex_table(key);
-                    
-                    % Load column k of A
-                    col_start = A_fmt.colptr(k) + 1;
-                    col_end = A_fmt.colptr(k + 1);
-                    
-                    if col_end > col_start
-                        a_rows = A_fmt.rowindex(col_start:col_end);
-                        a_values = A_fmt.values(col_start:col_end);
-                        
-                        % Load row k of B
-                        row_start = B_fmt.rowptr(k) + 1;
-                        row_end = B_fmt.rowptr(k + 1);
-                        
-                        if row_end > row_start
-                            b_cols = B_fmt.colindex(row_start:row_end);
-                            b_values = B_fmt.values(row_start:row_end);
-                            
-                            % Compute outer product for this k
-                            for i = 1:length(a_rows)
-                                for j = 1:length(b_cols)
-                                    row = a_rows(i);
-                                    col = b_cols(j);
-                                    value = a_values(i) * b_values(j);
-                                    
-                                    psum_key = sprintf('ps_%d_%d', row, col);
-                                    if isKey(partial_sums, psum_key)
-                                        partial_sums(psum_key) = partial_sums(psum_key) + value;
-                                    else
-                                        partial_sums(psum_key) = value;
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-                
-                % Periodically merge partial sums to PSRAM
-                if mod(k, 32) == 0
-                    obj.merge_partial_sums(partial_sums, C);
-                end
-            end
-            
-            % Final merge
-            obj.merge_partial_sums(partial_sums, C);
         end
         
         function C = gustavson_dataflow(obj, A_fmt, B_fmt, bitindex_table)
-            % Gustavson dataflow implementation
-            fprintf('Executing Gustavson dataflow\n');
-            
-            C = sparse(A_fmt.m, B_fmt.n);
-            
-            % Process each row of A
-            for i = 1:A_fmt.m
-                obj.cycle_count = obj.cycle_count + 1;
-                
-                % Load row i of A into StaFIFO
-                row_start = A_fmt.rowptr(i) + 1;
-                row_end = A_fmt.rowptr(i + 1);
-                
-                if row_end > row_start
-                    a_cols = A_fmt.colindex(row_start:row_end);
-                    a_values = A_fmt.values(row_start:row_end);
-                    
-                    % Prefetch required rows of B
-                    obj.rc_prefetcher.prefetch_rows(B_fmt, a_cols, obj.str_cache);
-                    
-                    % Compute row i of C
-                    row_psums = containers.Map();
-                    
-                    for a_idx = 1:length(a_cols)
-                        k = a_cols(a_idx);
-                        a_val = a_values(a_idx);
-                        
-                        % Load row k of B from cache
-                        b_row = obj.get_cached_row(B_fmt, k);
-                        
-                        if ~isempty(b_row)
-                            for b_idx = 1:length(b_row.cols)
-                                j = b_row.cols(b_idx);
-                                b_val = b_row.values(b_idx);
-                                
-                                psum_key = sprintf('c%d', j);
-                                if isKey(row_psums, psum_key)
-                                    row_psums(psum_key) = row_psums(psum_key) + a_val * b_val;
-                                else
-                                    row_psums(psum_key) = a_val * b_val;
-                                end
-                            end
-                        end
-                    end
-                    
-                    % Store row results
-                    keys = row_psums.keys;
-                    for k_idx = 1:length(keys)
-                        j = str2double(keys{k_idx}(2:end));
-                        C(i, j) = row_psums(keys{k_idx});
-                    end
-                end
-            end
         end
         
         function load_sta_fifo(obj, matrix, start_row, end_row)
@@ -414,8 +273,8 @@ end
             
             for i = start_row:end_row
                 key = sprintf('row%d', i);
-                row_start = matrix.rowptr(i) + 1;
-                row_end = matrix.rowptr(i + 1);
+                row_start = matrix.rowptr(i);
+                row_end = matrix.rowptr(i + 1)-1;
                 
                 if row_end > row_start
                     obj.sta_fifo(key) = struct(...
@@ -465,25 +324,44 @@ end
                 end
             end
         end
+
+    function required_columns = get_required_columns(obj, start_row, end_row, bitindex_table)
+    % Compute all unique columns of B needed for a batch of rows from A
+    % using the precomputed bitindex table.
+    %
+    % Inputs:
+    %   start_row       : first row of batch (1-based)
+    %   end_row         : last row of batch (1-based)
+    %   bitindex_table  : map containing required indices
+    %
+    % Output:
+    %   required_columns : sorted array of unique column indices
+
+    req_cols_set = [];
+
+    % Iterate over all row-column keys in bitindex_table
+    keys_list = keys(bitindex_table);
+
+    for k = 1:length(keys_list)
+        key = keys_list{k};
         
-        function merge_partial_sums(obj, partial_sums, C)
-            % Merge partial sums into result matrix
-            keys = partial_sums.keys;
-            
-            for i = 1:length(keys)
-                parts = split(keys{i}, '_');
-                row = str2double(parts{2});
-                col = str2double(parts{3});
-                value = partial_sums(keys{i});
-                
-                if value ~= 0
-                    C(row, col) = C(row, col) + value;
-                end
+        % Parse the key to extract row and column
+        if startsWith(key, 'r')
+            % Format 'r{i}_c{j}'
+            tokens = sscanf(key, 'r%d_c%d');
+            row = tokens(1);
+            col = tokens(2);
+
+            % If row is within batch, include the column
+            if row >= start_row && row <= end_row
+                req_cols_set = [req_cols_set, col];
             end
-            
-            % Clear processed partial sums
-            partial_sums.remove(keys);
         end
     end
+
+    % Remove duplicates and sort
+    required_columns = unique(req_cols_set);
 end
 
+    end
+end
