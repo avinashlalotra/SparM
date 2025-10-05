@@ -1,11 +1,14 @@
 classdef CSR
-    properties
+    properties ( Access = public )
         values
         colindex
         rowptr
-        m
-        n
-        nnz
+    end
+
+    properties ( Access = private )
+        m               {mustBeInteger}
+        n               {mustBeInteger}
+        nnz             {mustBeInteger}
     end
     
     methods

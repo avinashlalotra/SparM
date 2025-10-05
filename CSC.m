@@ -1,11 +1,14 @@
 classdef CSC
-    properties
+    properties ( Access = public )
         values       % Non-zero values
-        rowindex    % Row indices of non-zero values
-        colptr    % Column pointer array
-        m
-        n
-        nnz
+        rowindex     % Row indices of non-zero values
+        colptr       % Column pointer array
+    end
+
+    properties ( Access = private )
+        m               {mustBeInteger}
+        n               {mustBeInteger}
+        nnz             {mustBePositive}
     end
     
     methods

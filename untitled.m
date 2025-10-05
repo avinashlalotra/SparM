@@ -5,7 +5,7 @@ function demo_sparm_various_sizes()
     test_cases = {
         [4, 4, 4, 0.5];
         [8, 8, 8, 0.3];
-        [16, 16, 16, 0.1];
+        [16, 16, 16, 0.02];
         [32, 16, 24, 0.05];
         [64, 32, 64, 0.02];
     };
@@ -30,7 +30,7 @@ function demo_sparm_various_sizes()
         sparm.debug = false;  % Turn off debug for large matrices
 
         % Run SpGEMM
-        [C, perf] = sparm.spgemm(A, B, 'inner');
+        C = sparm.spgemm(A, B, 'inner');
 
         % Verify correctness
         C_ref = full(A * B);
@@ -43,9 +43,7 @@ function demo_sparm_various_sizes()
             fprintf('✗ Results verification failed\n');
         end
 
-        % Display performance metrics
-        fprintf('Performance: cycles=%d, DRAM accesses=%d, cache hit rate=%.2f\n', ...
-            perf.cycles, perf.dram_accesses, perf.cache_hit_rate);
+        
     end
 
     fprintf('\n=== Demo Complete ===\n');

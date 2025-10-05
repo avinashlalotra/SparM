@@ -33,6 +33,7 @@ classdef Sparm < handle
 
         % Debuging support 
         debug = false;
+        debug_log;
     end
     
     methods
@@ -41,6 +42,7 @@ classdef Sparm < handle
             obj.init_memory_components();
             obj.merge_manager = MergeManager(obj.num_multipliers);
             obj.rc_prefetcher = RCPrefetcher();
+            obj.debug_log = Log(); 
         end
         
         function init_memory_components(obj)
@@ -56,38 +58,32 @@ classdef Sparm < handle
             end
         end
         
-        function [C, performance] = spgemm(obj, A, B, dataflow)
+        function C = spgemm(obj, A, B, dataflow)
             % Main SpGEMM operation
             % Inputs:
             %   A, B: sparse matrices
             %   dataflow: 'inner', 'outer', or 'gustavson'
             
-            fprintf('Starting SpGEMM with %s dataflow\n', dataflow);
-            obj.cycle_count = 0;
-            obj.dram_accesses = 0;
-            obj.cache_hits = 0;
-            obj.cache_misses = 0;
-            obj.blockage_count = 0;
-            
             % Convert matrices to appropriate formats and compute bitindex
-            % - Working for inner dataflow
             [A_fmt, B_fmt, bitindex_table] = obj.preprocess_matrices(A, B, dataflow);
            
+
             if obj.debug
-                disp("A_fmt");disp(A_fmt);
-                disp("B_fmt");disp(B_fmt);
-                disp("bitindex_table");
-               
-                % Get all keys and values   
-                allKeys = keys(bitindex_table);       % cell array of keys
-                allValues = values(bitindex_table);   % cell array of values
-                
-                % Display each key-value pair
+                obj.debug_log.add("----- Matrix Preprocessed ------");
+                obj.debug_log.add("A_fmt",A_fmt);
+                obj.debug_log.add("B_fmt",B_fmt);
+                obj.debug_log.add("bitindex_table");
+                allKeys = keys(bitindex_table);
+                allValues = values(bitindex_table);
                 for i = 1:length(allKeys)
-                    fprintf('%s : ', allKeys{i});
-                    disp(allValues{i});
+                    obj.debug_log.add(allKeys{i},allValues{i})
                 end
+                obj.debug_log.add("--------------------------------");
+
             end
+
+
+
             % Execute dataflow-specific computation
             switch lower(dataflow)
                 case 'inner'
@@ -101,22 +97,16 @@ classdef Sparm < handle
             end
             
 
-
+            obj.debug_log.print()
+            disp("Computed");disp(C)
             if obj.debug
-                disp("C");disp(C);
+                obj.debug_log.add("C ",C);
             end
 
             
-            
-            % Return performance metrics
-            performance = struct(...
-                'cycles', obj.cycle_count, ...
-                'dram_accesses', obj.dram_accesses, ...
-                'cache_hit_rate', obj.cache_hits / (obj.cache_hits + obj.cache_misses), ...
-                'blockage_count', obj.blockage_count);
         end
         
-        % It will be performed on Software
+
         function [A_fmt, B_fmt, bitindex_table] = preprocess_matrices(obj, A, B, dataflow)
             % Preprocess matrices and compute bitindex table
             
@@ -189,10 +179,10 @@ classdef Sparm < handle
     rows_per_batch = min(obj.num_multipliers, m);
     num_batches = ceil(m / rows_per_batch);
     
-    if obj.debug
-        disp("rows_per_batch: ");disp(rows_per_batch)
-        disp("num_batches: ");disp(num_batches);
-    end
+    % if obj.debug
+    %     obj.debug_log.add("rows_per_batch: ",rows_per_batch);
+    %     obj.debug_log.add("num_batches: ",num_batches);
+    % end
 
     for batch = 1:num_batches
 
@@ -209,13 +199,11 @@ classdef Sparm < handle
         obj.rc_prefetcher.prefetch_columns(B_fmt,required_columns,obj.str_cache)
 
         for j = 1:length(required_columns)
-            obj.cycle_count = obj.cycle_count + 1;
-            
             % Load column into multipliers
             str_cache_key = sprintf('col%d', required_columns(j));
             col_data = obj.str_cache.read_cache(str_cache_key);
-            disp(col_data)
-            
+            obj.debug_log.add("col_data",col_data);
+    
             % Compute dot products for current batch
             for i = start_row:end_row
                 mult_id = i - start_row + 1;
@@ -234,27 +222,24 @@ classdef Sparm < handle
                             % Find matching elements
                             a_indices = A_fmt.colindex(row_start:row_end);
                             a_values = A_fmt.values(row_start:row_end);
+
+                           
                             
                             a_pos = find(a_indices == k_idx, 1);
                             if ~isempty(a_pos)
-                                % Get column j from B (CSC format) - 1-based indexing
-                                col_start = B_fmt.colptr(required_columns(j));
-                                col_end = B_fmt.colptr(required_columns(j) + 1) - 1;
-                                
-                                if col_end >= col_start
-                                    b_indices = B_fmt.rowindex(col_start:col_end);
-                                    b_values = B_fmt.values(col_start:col_end);
+                                b_indices = col_data.rows;
+                                b_values = col_data.values;
+
                                     
-                                    b_pos = find(b_indices == k_idx, 1);
-                                    if ~isempty(b_pos)
-                                        psum = psum + a_values(a_pos) * b_values(b_pos);
-                                    end
+                                b_pos = find(b_indices == k_idx, 1);
+                                if ~isempty(b_pos)
+                                    psum = psum + a_values(a_pos) * b_values(b_pos);
                                 end
                             end
                         end
                     end
                     
-                    C(i, required_columns(j)) = psum;  % Store result (including zeros for completeness)
+                    C(i, required_columns(j)) = psum;  % Store results
                 end
             end
         end
@@ -266,7 +251,8 @@ end
         
         function C = gustavson_dataflow(obj, A_fmt, B_fmt, bitindex_table)
         end
-        
+
+
         function load_sta_fifo(obj, matrix, start_row, end_row)
             % Load matrix rows into StaFIFO
             obj.dram_accesses = obj.dram_accesses + (end_row - start_row + 1);
